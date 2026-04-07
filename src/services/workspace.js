@@ -18,10 +18,12 @@ import {
 } from '@/services/storage'
 
 const HOT_NOTE_TAG = 'hot-saved'
+const HOT_QUEUE_STATUS = ['saved', 'reading', 'processed', 'archived']
 
 function buildStats(workspace) {
   const activeTasks = workspace.tasks.filter((item) => !item.archived)
   const activeNotes = workspace.notes.filter((item) => !item.archived)
+  const activeSavedHot = (workspace.savedHotItems || []).filter((item) => item.status !== 'archived')
   const totalTasks = activeTasks.length
   const doneTasks = activeTasks.filter((item) => item.done).length
   const noteCount = activeNotes.length
@@ -51,7 +53,7 @@ function buildStats(workspace) {
     {
       label: 'Hot Boards',
       value: String(boardCount),
-      detail: 'Weibo / Baidu / Network',
+      detail: `${activeSavedHot.length} items in reading queue`,
       tone: 'metric-rose',
     },
   ]
@@ -85,6 +87,12 @@ function applyCloudCapability(workspace) {
 
 function commitWorkspace(workspace) {
   return writeWorkspace(syncWorkspaceSummary(workspace))
+}
+
+function syncTaskOrder(tasks = []) {
+  tasks.forEach((task, index) => {
+    task.sortOrder = index
+  })
 }
 
 function touchTask(task, patch = {}) {
@@ -128,10 +136,19 @@ function touchNote(note, patch = {}) {
   }
 }
 
-function syncTaskOrder(tasks = []) {
-  tasks.forEach((task, index) => {
-    task.sortOrder = index
+function touchSavedHotItem(savedItem, patch = {}) {
+  const stamp = formatNow()
+  const nextStatus = HOT_QUEUE_STATUS.includes(patch.status) ? patch.status : savedItem.status
+
+  Object.assign(savedItem, patch, {
+    status: nextStatus,
+    updatedAt: stamp,
+    processedAt: nextStatus === 'processed' ? patch.processedAt || savedItem.processedAt || stamp : '',
   })
+
+  if (nextStatus !== 'processed') {
+    savedItem.processedAt = ''
+  }
 }
 
 function createTaskDraft(payload = {}) {
@@ -174,6 +191,34 @@ function createNoteDraft(payload = {}, source = 'manual') {
   }
 }
 
+function createSavedHotDraft(board, item, noteId = '', noteTitle = '') {
+  const stamp = formatNow()
+
+  return {
+    id: `saved-hot-${Date.now()}`,
+    boardId: String(board?.id || 'network'),
+    boardTitle: String(board?.title || 'Hot board'),
+    title: String(item?.title || '').trim(),
+    heat: String(item?.heat || '').trim(),
+    digest: String(item?.digest || '').trim(),
+    url: String(item?.url || '').trim(),
+    noteId,
+    noteTitle,
+    status: 'saved',
+    savedAt: stamp,
+    updatedAt: stamp,
+    processedAt: '',
+  }
+}
+
+function ensureSavedHotItems(workspace) {
+  if (!Array.isArray(workspace.savedHotItems)) {
+    workspace.savedHotItems = []
+  }
+
+  return workspace.savedHotItems
+}
+
 function markCloudError(workspace, message) {
   workspace.sync.cloud.connected = false
   workspace.sync.cloud.lastError = message
@@ -194,6 +239,24 @@ function markCloudSuccess(workspace, cloudPatch, status, activityLabel) {
   return commitWorkspace(workspace)
 }
 
+function createHotItemExcerpt(board, item) {
+  const excerptParts = []
+
+  if (item?.digest) {
+    excerptParts.push(String(item.digest).trim())
+  }
+
+  if (item?.heat) {
+    excerptParts.push(`Heat: ${String(item.heat).trim()}`)
+  }
+
+  if (item?.url) {
+    excerptParts.push(`Source: ${String(item.url).trim()}`)
+  }
+
+  return excerptParts.filter(Boolean).join('\n') || `${board?.title || 'Hot board'} save`
+}
+
 export function getWorkspaceSnapshot() {
   const workspace = ensureWorkspace()
   return commitWorkspace(applyCloudCapability(workspace))
@@ -207,6 +270,11 @@ export function getHotBoardsSnapshot() {
     boards: workspace.hotBoards,
     capability,
   }
+}
+
+export function getSavedHotItemsSnapshot() {
+  const workspace = getWorkspaceSnapshot()
+  return workspace.savedHotItems || []
 }
 
 export function updateProductProfile(payload = {}) {
@@ -447,54 +515,90 @@ export function saveHotItemToNotes(board, item) {
     return commitWorkspace(workspace)
   }
 
-  const existed = workspace.notes.find((note) =>
+  const savedHotItems = ensureSavedHotItems(workspace)
+  const existingNote = workspace.notes.find((note) =>
     note.title === title
       && !note.archived
       && Array.isArray(note.tags)
-      && note.tags.some((tag) => tag === HOT_NOTE_TAG || tag === '热榜收藏'),
+      && note.tags.some((tag) => tag === HOT_NOTE_TAG || tag === '热榜收藏' || tag === '鐑鏀惰棌'),
   )
+  const existingSavedItem = savedHotItems.find((saved) => saved.title === title)
 
-  if (existed) {
-    const nextTags = Array.from(new Set([...(existed.tags || []), HOT_NOTE_TAG]))
-    touchNote(existed, {
+  let note = existingNote
+
+  if (note) {
+    const nextTags = Array.from(new Set([...(note.tags || []), HOT_NOTE_TAG, '热榜收藏']))
+    touchNote(note, {
       pinned: true,
       archived: false,
       tags: nextTags,
+      excerpt: createHotItemExcerpt(board, item),
     })
-    workspace.sync.pendingChanges += 1
-    workspace.sync.status = 'Existing hot item note refreshed'
-    prependActivity(workspace, `Updated saved hot item: ${title}`)
-    return commitWorkspace(workspace)
-  }
-
-  const excerptParts = []
-
-  if (item?.digest) {
-    excerptParts.push(String(item.digest).trim())
-  }
-
-  if (item?.heat) {
-    excerptParts.push(`Heat: ${String(item.heat).trim()}`)
-  }
-
-  if (item?.url) {
-    excerptParts.push(`Source: ${String(item.url).trim()}`)
-  }
-
-  workspace.notes.unshift(
-    createNoteDraft(
+  } else {
+    note = createNoteDraft(
       {
         title,
-        excerpt: excerptParts.filter(Boolean).join('\n') || `${board?.title || 'Hot board'} save`,
+        excerpt: createHotItemExcerpt(board, item),
         tags: [HOT_NOTE_TAG, '热榜收藏', board?.title || 'Hot board'],
         pinned: true,
       },
       'hot-board',
-    ),
-  )
+    )
+    workspace.notes.unshift(note)
+  }
+
+  if (existingSavedItem) {
+    touchSavedHotItem(existingSavedItem, {
+      boardId: String(board?.id || existingSavedItem.boardId),
+      boardTitle: String(board?.title || existingSavedItem.boardTitle),
+      title,
+      heat: String(item?.heat || existingSavedItem.heat || '').trim(),
+      digest: String(item?.digest || existingSavedItem.digest || '').trim(),
+      url: String(item?.url || existingSavedItem.url || '').trim(),
+      noteId: note.id,
+      noteTitle: note.title,
+      status: existingSavedItem.status === 'archived' ? 'saved' : existingSavedItem.status,
+    })
+  } else {
+    savedHotItems.unshift(createSavedHotDraft(board, item, note.id, note.title))
+  }
+
   workspace.sync.pendingChanges += 1
-  workspace.sync.status = 'Hot board item saved to notes'
-  prependActivity(workspace, `Saved hot item to notes: ${title}`)
+  workspace.sync.status = 'Hot board item saved into reading queue and notes'
+  prependActivity(workspace, `Saved hot item: ${title}`)
+
+  return commitWorkspace(workspace)
+}
+
+export function updateSavedHotItemStatus(itemId, status = 'saved') {
+  const workspace = applyCloudCapability(readWorkspace())
+  const savedItem = ensureSavedHotItems(workspace).find((item) => item.id === itemId)
+
+  if (!savedItem || !HOT_QUEUE_STATUS.includes(status)) {
+    return commitWorkspace(workspace)
+  }
+
+  touchSavedHotItem(savedItem, { status })
+  workspace.sync.pendingChanges += 1
+  workspace.sync.status = `Reading queue status updated: ${status}`
+  prependActivity(workspace, `Reading queue item ${savedItem.title} -> ${status}`)
+
+  return commitWorkspace(workspace)
+}
+
+export function removeSavedHotItem(itemId) {
+  const workspace = applyCloudCapability(readWorkspace())
+  const savedHotItems = ensureSavedHotItems(workspace)
+  const index = savedHotItems.findIndex((item) => item.id === itemId)
+
+  if (index === -1) {
+    return commitWorkspace(workspace)
+  }
+
+  const [removed] = savedHotItems.splice(index, 1)
+  workspace.sync.pendingChanges += 1
+  workspace.sync.status = 'Reading queue item removed'
+  prependActivity(workspace, `Removed reading queue item: ${removed.title}`)
 
   return commitWorkspace(workspace)
 }
@@ -535,6 +639,13 @@ export function deleteNote(noteId) {
   }
 
   const [removed] = workspace.notes.splice(index, 1)
+  ensureSavedHotItems(workspace).forEach((item) => {
+    if (item.noteId === removed.id) {
+      item.noteId = ''
+      item.noteTitle = ''
+      item.updatedAt = formatNow()
+    }
+  })
   workspace.sync.pendingChanges += 1
   workspace.sync.status = 'Note deleted locally'
   prependActivity(workspace, `Deleted note: ${removed.title}`)

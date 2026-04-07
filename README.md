@@ -110,7 +110,7 @@ The app already supports:
 
 - task creation, edit, archive, batch actions, reminder fields and ordering
 - note creation, edit, archive, batch actions and pinning
-- hot-board refresh and save-to-note flow
+- hot-board refresh, reading queue, status flow and save-to-note flow
 - PWA install shell on H5
 - CloudBase connect, push and pull
 - workspace settings, JSON backup export, import and local reset

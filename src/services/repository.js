@@ -1,6 +1,6 @@
 import { defaultWorkspace } from '@/data/mock'
 
-export const REPOSITORY_SCHEMA_VERSION = 2
+export const REPOSITORY_SCHEMA_VERSION = 3
 export const REPOSITORY_STORAGE_KEY = 'planflow-repository'
 export const LEGACY_WORKSPACE_STORAGE_KEY = 'planflow-workspace'
 
@@ -146,6 +146,30 @@ function normalizeSync(sync = {}) {
   }
 }
 
+function normalizeSavedHotItem(item = {}, index = 0, fallbackStamp = formatDateTime()) {
+  const savedAt = ensureString(item.savedAt, fallbackStamp)
+  const updatedAt = ensureString(item.updatedAt, savedAt)
+  const status = ['saved', 'reading', 'processed', 'archived'].includes(item.status)
+    ? item.status
+    : 'saved'
+
+  return {
+    id: ensureString(item.id, createEntityId('saved-hot', index)),
+    boardId: ensureString(item.boardId, 'network'),
+    boardTitle: ensureString(item.boardTitle, 'Hot board'),
+    title: ensureString(item.title, 'Untitled topic'),
+    heat: ensureString(item.heat, ''),
+    digest: ensureString(item.digest, ''),
+    url: ensureString(item.url, ''),
+    noteId: ensureString(item.noteId, ''),
+    noteTitle: ensureString(item.noteTitle, ''),
+    status,
+    savedAt,
+    updatedAt,
+    processedAt: status === 'processed' ? ensureString(item.processedAt, updatedAt) : '',
+  }
+}
+
 function createDefaultRepository() {
   const now = formatDateTime()
 
@@ -167,6 +191,7 @@ function createDefaultRepository() {
       tasks: defaultWorkspace.tasks.map((task, index) => normalizeTask(task, index, now)),
       notes: defaultWorkspace.notes.map((note, index) => normalizeNote(note, index, now)),
       hotBoards: normalizeHotBoards(defaultWorkspace.hotBoards),
+      savedHotItems: [],
     },
     sync: normalizeSync(defaultWorkspace.sync),
   }
@@ -199,6 +224,9 @@ export function normalizeRepository(saved = {}, options = {}) {
       tasks: ensureArray(saved.entities?.tasks).map((task, index) => normalizeTask(task, index, fallbackStamp)),
       notes: ensureArray(saved.entities?.notes).map((note, index) => normalizeNote(note, index, fallbackStamp)),
       hotBoards: normalizeHotBoards(saved.entities?.hotBoards),
+      savedHotItems: ensureArray(saved.entities?.savedHotItems).map((item, index) =>
+        normalizeSavedHotItem(item, index, fallbackStamp),
+      ),
     },
     sync: normalizeSync(saved.sync),
   }
@@ -246,6 +274,9 @@ export function convertWorkspaceToRepository(workspace = {}, previousRepository 
           normalizeNote(note, index, fallbackStamp),
         ),
         hotBoards: normalizeHotBoards(workspace.hotBoards || base.entities.hotBoards),
+        savedHotItems: ensureArray(workspace.savedHotItems, base.entities.savedHotItems).map((item, index) =>
+          normalizeSavedHotItem(item, index, fallbackStamp),
+        ),
       },
       sync: {
         ...base.sync,
@@ -274,6 +305,8 @@ export function buildRepositorySummary(repository = {}) {
     noteCount: activeNotes.length,
     archivedNoteCount: snapshot.entities.notes.length - activeNotes.length,
     hotBoardCount: snapshot.entities.hotBoards.length,
+    savedHotCount: snapshot.entities.savedHotItems.length,
+    readingHotCount: snapshot.entities.savedHotItems.filter((item) => item.status === 'reading').length,
   }
 }
 
@@ -290,6 +323,7 @@ export function convertRepositoryToWorkspace(repository = {}) {
     tasks: snapshot.entities.tasks.map((task) => ({ ...task })),
     notes: snapshot.entities.notes.map((note) => ({ ...note })),
     hotBoards: snapshot.entities.hotBoards.map((board) => ({ ...board })),
+    savedHotItems: snapshot.entities.savedHotItems.map((item) => ({ ...item })),
     sync: {
       ...clone(defaultWorkspace.sync),
       ...snapshot.sync,
@@ -312,6 +346,7 @@ export function migrateLegacyWorkspace(legacyWorkspace = {}) {
         tasks: legacyWorkspace.tasks,
         notes: legacyWorkspace.notes,
         hotBoards: legacyWorkspace.hotBoards,
+        savedHotItems: legacyWorkspace.savedHotItems,
       },
       sync: legacyWorkspace.sync,
       meta: {

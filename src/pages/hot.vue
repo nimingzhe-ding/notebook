@@ -3,21 +3,22 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import BottomNav from '@/components/BottomNav.vue'
 import SectionCard from '@/components/SectionCard.vue'
-import { getHotBoardsSnapshot, getWorkspaceSnapshot, refreshHotBoards, saveHotItemToNotes } from '@/services/workspace'
+import {
+  getHotBoardsSnapshot,
+  getWorkspaceSnapshot,
+  refreshHotBoards,
+  removeSavedHotItem,
+  saveHotItemToNotes,
+  updateSavedHotItemStatus,
+} from '@/services/workspace'
 
 const state = ref(getHotBoardsSnapshot())
 const workspace = ref(getWorkspaceSnapshot())
 const loading = ref(false)
 const filterKey = ref('all')
+const queueFilter = ref('all')
 
 const capability = computed(() => state.value.capability)
-const savedHotTitles = computed(() =>
-  new Set(
-    workspace.value.notes
-      .filter((note) => !note.archived && (note.tags || []).includes('热榜收藏'))
-      .map((note) => note.title),
-  ),
-)
 const boards = computed(() => {
   if (filterKey.value === 'all') {
     return state.value.boards
@@ -31,6 +32,23 @@ const heroItems = computed(() => state.value.boards.map((board) => ({
   topTitle: board.items[0]?.title || '暂无数据',
   mode: board.mode,
 })))
+const savedHotMap = computed(() =>
+  new Map((workspace.value.savedHotItems || []).map((item) => [item.title, item])),
+)
+const queueItems = computed(() => {
+  const list = workspace.value.savedHotItems || []
+
+  if (queueFilter.value === 'all') {
+    return list
+  }
+
+  return list.filter((item) => item.status === queueFilter.value)
+})
+const queueSummary = computed(() => ({
+  total: (workspace.value.savedHotItems || []).filter((item) => item.status !== 'archived').length,
+  reading: (workspace.value.savedHotItems || []).filter((item) => item.status === 'reading').length,
+  processed: (workspace.value.savedHotItems || []).filter((item) => item.status === 'processed').length,
+}))
 
 onShow(() => {
   state.value = getHotBoardsSnapshot()
@@ -41,6 +59,7 @@ async function refreshBoards() {
   loading.value = true
   await refreshHotBoards()
   state.value = getHotBoardsSnapshot()
+  workspace.value = getWorkspaceSnapshot()
   loading.value = false
   uni.showToast({
     title: capability.value.configured ? '热榜已刷新' : '当前仍使用示例数据',
@@ -50,7 +69,7 @@ async function refreshBoards() {
 
 function openItem(item) {
   if (!item.url) {
-    uni.showToast({ title: '该条目暂时没有原文链接', icon: 'none' })
+    uni.showToast({ title: '这条内容暂时没有原文链接', icon: 'none' })
     return
   }
 
@@ -62,7 +81,7 @@ function openItem(item) {
   uni.setClipboardData({
     data: item.url,
     success: () => {
-      uni.showToast({ title: '链接已复制', icon: 'none' })
+      uni.showToast({ title: '原文链接已复制', icon: 'none' })
     },
   })
   // #endif
@@ -70,7 +89,45 @@ function openItem(item) {
 
 function saveItem(board, item) {
   workspace.value = saveHotItemToNotes(board, item)
-  uni.showToast({ title: '已收藏到笔记', icon: 'none' })
+  uni.showToast({ title: '已加入内容队列', icon: 'none' })
+}
+
+function setQueueStatus(itemId, status) {
+  workspace.value = updateSavedHotItemStatus(itemId, status)
+  uni.showToast({ title: '状态已更新', icon: 'none' })
+}
+
+function removeQueueItem(itemId) {
+  workspace.value = removeSavedHotItem(itemId)
+  uni.showToast({ title: '已从队列移除', icon: 'none' })
+}
+
+function getQueueTone(status) {
+  if (status === 'reading') {
+    return 'status-pill--open'
+  }
+
+  if (status === 'processed') {
+    return 'status-pill--done'
+  }
+
+  return ''
+}
+
+function getQueueLabel(status) {
+  if (status === 'reading') {
+    return '处理中'
+  }
+
+  if (status === 'processed') {
+    return '已处理'
+  }
+
+  if (status === 'archived') {
+    return '已归档'
+  }
+
+  return '待阅读'
 }
 </script>
 
@@ -81,16 +138,34 @@ function saveItem(board, item) {
         <text class="eyebrow">Hot Radar</text>
         <view class="page-header__row">
           <view>
-            <view class="page-title">热榜页要像雷达，不该只是把接口结果平铺出来。</view>
+            <view class="page-title">把热榜做成真正的内容入口，而不是一次性浏览。</view>
             <view class="page-subtitle">
-              现在先看每个来源的头条，再决定要不要展开细看。刷新策略、数据模式和是否能跳原文，也都在一层里说明白。
+              现在这里分成两层：上面看榜单变化，下面把值得跟进的内容放进阅读队列，再决定是处理中、已处理还是移除。
             </view>
           </view>
           <text class="tiny-badge">{{ capability.strategy }}</text>
         </view>
       </view>
 
-      <view class="feature-grid">
+      <view class="dashboard-grid">
+        <view class="dashboard-card metric-card metric-rose">
+          <view class="dashboard-card__title">队列总量</view>
+          <view class="dashboard-card__value">{{ queueSummary.total }}</view>
+          <view class="dashboard-card__meta">已收藏的热榜内容</view>
+        </view>
+        <view class="dashboard-card metric-card metric-warm">
+          <view class="dashboard-card__title">处理中</view>
+          <view class="dashboard-card__value">{{ queueSummary.reading }}</view>
+          <view class="dashboard-card__meta">正在跟进的条目</view>
+        </view>
+        <view class="dashboard-card metric-card metric-green">
+          <view class="dashboard-card__title">已处理</view>
+          <view class="dashboard-card__value">{{ queueSummary.processed }}</view>
+          <view class="dashboard-card__meta">已经完成沉淀的条目</view>
+        </view>
+      </view>
+
+      <view class="feature-grid hot-hero-grid">
         <view v-for="item in heroItems" :key="item.id" class="surface-panel surface-panel--dark hot-hero-card">
           <view class="dashboard-card__title">{{ item.title }}</view>
           <view class="surface-copy hot-hero-card__copy">{{ item.topTitle }}</view>
@@ -117,7 +192,7 @@ function saveItem(board, item) {
         <view class="list-card">
           <view class="list-title">当前模式</view>
           <view class="meta-row">
-            <text>{{ capability.cloudFunctionReady ? '优先云函数代理' : '云函数未启用' }}</text>
+            <text>{{ capability.cloudFunctionReady ? '优先走云函数代理' : '云函数未启用' }}</text>
             <text>{{ capability.directReady ? '支持前端兜底' : '前端兜底未配置' }}</text>
             <text>每榜 {{ capability.limit }} 条</text>
           </view>
@@ -126,7 +201,7 @@ function saveItem(board, item) {
 
       <SectionCard
         title="来源切换"
-        subtitle="聚焦某个平台时，直接切过去看。"
+        subtitle="想盯某个平台时，直接把列表切过去。"
         badge="Filter"
       >
         <view class="filter-row">
@@ -145,8 +220,51 @@ function saveItem(board, item) {
     </view>
 
     <SectionCard
+      title="内容队列"
+      subtitle="你收藏过的热点都会落到这里，后面能继续跟进，不会一刷新就消失。"
+      badge="Queue"
+    >
+      <view class="filter-row">
+        <text class="filter-chip" :class="{ 'filter-chip--active': queueFilter === 'all' }" @click="queueFilter = 'all'">全部</text>
+        <text class="filter-chip" :class="{ 'filter-chip--active': queueFilter === 'saved' }" @click="queueFilter = 'saved'">待阅读</text>
+        <text class="filter-chip" :class="{ 'filter-chip--active': queueFilter === 'reading' }" @click="queueFilter = 'reading'">处理中</text>
+        <text class="filter-chip" :class="{ 'filter-chip--active': queueFilter === 'processed' }" @click="queueFilter = 'processed'">已处理</text>
+      </view>
+
+      <view v-if="queueItems.length" class="feature-grid hot-queue-grid">
+        <view v-for="item in queueItems" :key="item.id" class="list-card hot-queue-card">
+          <view class="hot-queue-card__head">
+            <view>
+              <view class="list-title">{{ item.title }}</view>
+              <view class="meta-row">
+                <text>{{ item.boardTitle }}</text>
+                <text v-if="item.heat">{{ item.heat }}</text>
+              </view>
+            </view>
+            <text class="status-pill" :class="getQueueTone(item.status)">{{ getQueueLabel(item.status) }}</text>
+          </view>
+          <view class="list-subtitle">{{ item.digest || '这条内容还没有摘要。' }}</view>
+          <view class="meta-row">
+            <text>保存于 {{ item.savedAt }}</text>
+            <text v-if="item.noteTitle">笔记：{{ item.noteTitle }}</text>
+          </view>
+          <view class="action-grid hot-queue-card__actions">
+            <button class="ghost-button" @click="setQueueStatus(item.id, 'saved')">待阅读</button>
+            <button class="ghost-button" @click="setQueueStatus(item.id, 'reading')">处理中</button>
+            <button class="ghost-button" @click="setQueueStatus(item.id, 'processed')">已处理</button>
+            <button class="danger-button" @click="removeQueueItem(item.id)">移除</button>
+          </view>
+        </view>
+      </view>
+      <view v-else class="empty-state">
+        <view class="empty-state__title">内容队列还是空的</view>
+        <view class="empty-state__text">从下面任意榜单里收藏内容后，这里会开始像产品一样工作。</view>
+      </view>
+    </SectionCard>
+
+    <SectionCard
       title="榜单详情"
-      subtitle="把最重要的几条热点按来源分组展示，适合快速扫描。"
+      subtitle="先发现，再加入队列，再沉淀成笔记。"
       badge="Boards"
     >
       <view class="feature-grid hot-board-grid">
@@ -172,6 +290,9 @@ function saveItem(board, item) {
                   <text v-if="item.heat">{{ item.heat }}</text>
                   <text v-if="item.digest">{{ item.digest }}</text>
                 </view>
+                <view v-if="savedHotMap.get(item.title)" class="meta-row">
+                  <text>队列状态：{{ getQueueLabel(savedHotMap.get(item.title).status) }}</text>
+                </view>
               </view>
             </view>
             <view class="action-grid hot-rank__actions">
@@ -180,10 +301,10 @@ function saveItem(board, item) {
               </button>
               <button
                 class="ghost-button hot-rank__button"
-                :class="{ 'hot-rank__button--saved': savedHotTitles.has(item.title) }"
+                :class="{ 'hot-rank__button--saved': Boolean(savedHotMap.get(item.title)) }"
                 @click="saveItem(board, item)"
               >
-                {{ savedHotTitles.has(item.title) ? '已收进笔记' : '收藏到笔记' }}
+                {{ savedHotMap.get(item.title) ? '已加入队列' : '加入队列并生成笔记' }}
               </button>
             </view>
           </view>
@@ -196,12 +317,17 @@ function saveItem(board, item) {
 </template>
 
 <style scoped lang="scss">
+.hot-hero-grid {
+  margin-top: 0;
+}
+
 .hot-hero-card__copy {
   margin-top: 12rpx;
 }
 
-.hot-board-grid {
-  margin-top: 0;
+.hot-board-grid,
+.hot-queue-grid {
+  margin-top: 18rpx;
 }
 
 .hot-lane__desc {
@@ -212,10 +338,12 @@ function saveItem(board, item) {
   margin-top: 14rpx;
 }
 
-.hot-rank__head {
+.hot-rank__head,
+.hot-queue-card__head {
   display: flex;
   gap: 18rpx;
   align-items: flex-start;
+  justify-content: space-between;
 }
 
 .hot-rank__index {
@@ -238,12 +366,25 @@ function saveItem(board, item) {
   margin-top: 16rpx;
 }
 
-.hot-rank__actions {
-  margin-top: 0;
+.hot-rank__actions,
+.hot-queue-card__actions {
+  margin-top: 16rpx;
 }
 
 .hot-rank__button--saved {
   background: rgba(41, 116, 91, 0.12);
   color: var(--pf-success);
+}
+
+.hot-queue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+@media screen and (min-width: 960px) {
+  .hot-queue-card__actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 </style>
