@@ -1,0 +1,46 @@
+{
+  "pages": [
+    {
+      "path": "pages/index",
+      "style": {
+        "navigationBarTitleText": "PlanFlow"
+      }
+    },
+    {
+      "path": "pages/planner",
+      "style": {
+        "navigationBarTitleText": "计划"
+      }
+    },
+    {
+      "path": "pages/notes",
+      "style": {
+        "navigationBarTitleText": "笔记"
+      }
+    },
+    {
+      "path": "pages/hot",
+      "style": {
+        "navigationBarTitleText": "热榜"
+      }
+    },
+    {
+      "path": "pages/sync",
+      "style": {
+        "navigationBarTitleText": "同步"
+      }
+    },
+    {
+      "path": "pages/settings",
+      "style": {
+        "navigationBarTitleText": "设置"
+      }
+    }
+  ],
+  "globalStyle": {
+    "backgroundColor": "#f4efe7",
+    "navigationBarBackgroundColor": "#f8f1e5",
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "PlanFlow"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "PlanFlow",
+  "short_name": "PlanFlow",
+  "description": "计划、笔记、热榜、同步的一体化工作台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5efe3",
+  "theme_color": "#bc5d32",
+  "icons": [
+    {
+      "src": "/static/logo.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
